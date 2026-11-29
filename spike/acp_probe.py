@@ -11,6 +11,7 @@ import argparse
 import json
 import os
 import queue
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -49,6 +50,10 @@ class Transcript:
 
     def close(self) -> None:
         self.file.close()
+        text = self.path.read_text(encoding="utf-8")
+        for original, replacement in REDACTIONS:
+            text = text.replace(original, replacement)
+        self.path.write_text(text, encoding="utf-8")
 
 
 class ProbeError(RuntimeError):
@@ -58,6 +63,7 @@ class ProbeError(RuntimeError):
 class Agent:
     def __init__(self, command: list[str], env: dict[str, str], transcript: Transcript):
         self.transcript = transcript
+        self.cancel_timer: threading.Timer | None = None
         self.next_id = 0
         self.pending: dict[int, dict] = {}
         self.inbox: queue.Queue = queue.Queue()
@@ -256,7 +262,9 @@ def run_scenario(args) -> dict:
         mode_result = agent.set_mode(session_id, "ask")
         session_started = time.time()
         if args.cancel_after:
-            threading.Timer(args.cancel_after, lambda: agent.cancel(session_id)).start()
+            agent.cancel_timer = threading.Timer(args.cancel_after, lambda: agent.cancel(session_id))
+            agent.cancel_timer.daemon = True
+            agent.cancel_timer.start()
         prompt = args.prompt
         if args.agents_md:
             prompt = (
@@ -290,13 +298,12 @@ def run_scenario(args) -> dict:
         }
         return summary
     finally:
-        try:
-            if "session_id" in locals():
-                agent.cancel(locals()["session_id"])
-        except Exception:
-            pass
+        if agent.cancel_timer is not None:
+            agent.cancel_timer.cancel()
         agent.close()
         transcript.close()
+        if not args.keep_tmp:
+            shutil.rmtree(tmp, ignore_errors=True)
 
 
 def main() -> int:
@@ -309,6 +316,7 @@ def main() -> int:
     parser.add_argument("--agents-md", action="store_true")
     parser.add_argument("--reject", action="store_true", help="reject every permission request")
     parser.add_argument("--cancel-after", type=float, default=0, help="send session/cancel after N seconds")
+    parser.add_argument("--keep-tmp", action="store_true", help="keep the scenario temp directory")
     parser.add_argument(
         "--prompt",
         default=(

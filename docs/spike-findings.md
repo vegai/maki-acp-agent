@@ -18,8 +18,13 @@ plan's wording is no longer accurate), or UNVERIFIED.
 | `agents-md.ndjson` | untrusted folder, `AGENTS.md` read |
 | `reject.ndjson` | every permission request rejected |
 | `cancel.ndjson` | `session/cancel` during a turn |
+| `edit-tool.ndjson` | `edit` tool on an existing file |
+| `grep-todo.ndjson` | `todo` tool; grep used bash instead |
 | `auto-default.ndjson` | user default `auto-approve`, then `set_mode("ask")` |
 | `auth-missing-key.ndjson` | fresh `VIBE_HOME`, no keyring login |
+
+`Transcript.close` rewrites the file with the session-id redaction after the
+id is known, so re-running the probe reproduces the sanitized form.
 
 ## 3.1 Vibe runs every tool locally
 
@@ -29,7 +34,9 @@ elicitation request reached the client. Every observed tool call ran locally:
 `read_file`, `write_file`, `bash`. Titles and `rawInput` arrive in
 `session/update` while the tool runs.
 
-No client-side file or terminal handlers are needed for v1.
+No client-side file or terminal handlers are needed for v1. No ACP
+`initialized` notification was sent; `session/new` directly followed
+`initialize`, and Vibe 3.1.5 accepted it. The plugin can do the same.
 
 ## 3.2 What the client controls
 
@@ -91,8 +98,12 @@ denied by the approval policy without a permission request. With the code
 allowlist `["read_file","grep","todo","write_file","edit","bash"]`, read,
 write and shell all worked after `allow_once`.
 
-Exact builtin names observed/confirmed: `read_file`, `grep`, `todo`,
-`write_file`, `edit`, `bash`. Other builtins exist (`task`, `skill`,
+Exact builtin names observed as a tool call: `read_file`, `write_file`,
+`edit`, `bash`, `todo`. `grep` is a builtin class in Vibe's source and is
+accepted in the allowlist, but no run produced a grep tool call: the model
+used `read_file` or `bash` instead. An unknown name in the allowlist is also
+accepted silently, so acceptance is not proof; verify `grep` on the wire in
+P2.7 before relying on it. Other builtins exist (`task`, `skill`,
 `web_fetch`, `web_search`, `ask_user_question`, git shell variants); v1 does
 not enable them.
 
@@ -153,11 +164,15 @@ jobs.
 
 ## Cost and timing
 
-- `initialize` + `session/new`: 1.3–1.7 s per process (cold-ish; repeated runs
-  reused caches).
-- One small turn: 2.6–5.3 s.
-- Token usage per turn: 20.5k–33.1k input tokens, 79–755 output tokens. The
-  system prompt and tool definitions dominate.- Billing: **NOT MEASURED.** The plan requires reading `/billing/budget`
+- `initialize` + `session/new`: 1.27–1.66 s per fresh process, including
+  process spawn. There is no warm-process comparison; each measurement is a
+  cold process start.
+- One small turn: 2.6–5.3 s for a normal `end_turn`; 1.0 s when cancelled.
+  The `grep-tool` run used 44.4k input tokens but still 5.3 s wall time.
+- Token usage per turn: 19.9k–33.1k input tokens, 79–755 output tokens across
+  the committed transcripts; one extra tool-search run reached 44.4k input
+  tokens. The system prompt and tool definitions dominate.
+- Billing: **NOT MEASURED.** The plan requires reading `/billing/budget`
   before and after a run large enough to move it, on the same account as the
   Vibe login, and repeating after 2026-12-01. That is deferred (P4.1).
 
@@ -167,6 +182,8 @@ jobs.
 - Use `session/new` then `set_mode("ask")`; do not expect a mode notification.
 - Match approvals through the earlier `tool_call` id, never select
   `allow_always*`.
+- Reassemble the final reply from `agent_message_chunk` notifications; the
+  `session/prompt` result carries only `stopReason` and `usage`.
 - Set the tool allowlist through `VIBE_ENABLED_TOOLS` as a JSON array:
   - `read`: `["read_file","grep","todo"]`
   - `code`: `["read_file","grep","todo","write_file","edit","bash"]`
