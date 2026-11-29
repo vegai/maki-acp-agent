@@ -18,6 +18,7 @@ plan's wording is no longer accurate), or UNVERIFIED.
 | `agents-md.ndjson` | untrusted folder, `AGENTS.md` read |
 | `reject.ndjson` | every permission request rejected |
 | `cancel.ndjson` | `session/cancel` during a turn |
+| `auto-default.ndjson` | user default `auto-approve`, then `set_mode("ask")` |
 | `auth-missing-key.ndjson` | fresh `VIBE_HOME`, no keyring login |
 
 ## 3.1 Vibe runs every tool locally
@@ -61,10 +62,13 @@ tool allowlist below as well.
 **CONFIRMED.** `session/new` reported `currentModeId: accept-edits` and
 available modes `ask`, `accept-edits`, `smart-approve`, `auto-approve`.
 `session/set_mode {modeId: "ask"}` returned `{}` and sent no
-`current_mode_update`; the next write and shell calls did prompt, so ask held
-against an `accept-edits` default.
+`current_mode_update`; the next write and shell calls did prompt, so ask held.
 
-**UNVERIFIED:** ask holding against a user default of `auto-approve`.
+**CONFIRMED** against both a user default of `accept-edits` and a user default
+of `auto-approve` (a temporary `VIBE_HOME` with `default_approval_policy =
+"auto-approve"`; `session/new` then reported `currentModeId: auto-approve`,
+and the write still produced a permission request after `set_mode("ask")`).
+
 **UNVERIFIED:** any way to read the current mode after `set_mode`; there is no
 mode-read method in the observed protocol, so the plugin should treat the
 empty `set_mode` result as accepted and then behave defensively.
@@ -153,8 +157,7 @@ jobs.
   reused caches).
 - One small turn: 2.6–5.3 s.
 - Token usage per turn: 20.5k–33.1k input tokens, 79–755 output tokens. The
-  system prompt and tool definitions dominate.
-- Billing: **NOT MEASURED.** The plan requires reading `/billing/budget`
+  system prompt and tool definitions dominate.- Billing: **NOT MEASURED.** The plan requires reading `/billing/budget`
   before and after a run large enough to move it, on the same account as the
   Vibe login, and repeating after 2026-12-01. That is deferred (P4.1).
 
