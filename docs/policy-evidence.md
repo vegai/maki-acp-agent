@@ -50,8 +50,11 @@ while "dedicated Vibe usage in Mistral products is unaffected".
 `ANierbeck/pi-mistral-bridge` README (accessed 2026-11-29) states Mistral
 accepts "Mistral harnesses via ACP with third-party tools" and bills the Vibe
 allowance when driving `vibe-acp`
-<https://github.com/ANierbeck/pi-mistral-bridge>. That project drives
-`vibe-acp` 3.1.4 and reports the same split. It gives no primary link either.
+<https://github.com/ANierbeck/pi-mistral-bridge>. The project says it is
+verified against `vibe-acp` 3.1.4 and drives whatever `vibe-acp` is installed.
+It gives no primary link either. Its own "Policy note (honest risk)" says
+Mistral does not explicitly say whether a session with Vibe's builtin tools
+disabled still qualifies, and that provider mode may stop being permitted.
 
 ## What this establishes
 
@@ -71,6 +74,10 @@ allowance when driving `vibe-acp`
   dashboard after 2026-12-01, as the source document recommends.
 - Any permission from Mistral to use the `maki` name, or any allowance beyond
   the user's own plan.
+- That narrowing Vibe's tool set (the plugin's `read` profile) leaves the
+  support answer unchanged. The corroborating bridge project flags this same
+  gap: Mistral has not said whether a session with Vibe's builtin tools
+  disabled still qualifies.
 
 ## Text rule for the plugin
 
