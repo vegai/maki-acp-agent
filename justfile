@@ -1,6 +1,8 @@
 default:
     @just --list
 
+test: test-unit
+
 test-unit:
     MAKI_BIN="${MAKI_BIN:-maki}" tests/run.sh
 
@@ -11,4 +13,5 @@ fmt:
     stylua lua tests plugin
 
 lint:
-    luau-analyze --formatter=plain lua tests || true
+    @if ! command -v luau-analyze >/dev/null; then echo "luau-analyze not installed"; exit 0; fi; \
+    ! luau-analyze --formatter=plain lua tests | grep -vE ': \([EW][0-9]+\) TypeError:'
