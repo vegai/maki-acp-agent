@@ -7,6 +7,7 @@ M.DEFAULT_SCOPE = "task"
 local JOB_WAIT_TIMEOUT_ERR = "jobwait: timed out"
 local JOB_UNWAITABLE_ERR = "jobwait: unknown job id or already waited"
 local STDERR_TAIL_LINES = 20
+local MAX_LINE_BYTES = 4 * 1024 * 1024
 
 function M.new()
   return setmetatable({ stderr_lines = {} }, M)
@@ -18,6 +19,7 @@ function M:start(command, cwd, env, opts)
     cwd = cwd,
     env = env,
     scope = (opts or {}).scope or M.DEFAULT_SCOPE,
+    max_line_bytes = MAX_LINE_BYTES,
     on_stdout = function(_, line)
       if self.on_line then
         self.on_line(line)

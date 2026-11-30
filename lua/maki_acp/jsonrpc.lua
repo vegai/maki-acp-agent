@@ -18,9 +18,4 @@ function M.decode(line)
   return message
 end
 
-function M.next_id(sequence)
-  sequence.value = sequence.value + 1
-  return sequence.value
-end
-
 return M

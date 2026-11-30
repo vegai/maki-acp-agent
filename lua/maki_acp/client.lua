@@ -86,6 +86,10 @@ function M:handle(line)
     return nil, err
   end
   if message.id ~= nil and (message.result ~= nil or message.error ~= nil) then
+    if self.pending[message.id] == nil then
+      self.last_error = "unexpected response id " .. tostring(message.id)
+      return nil, self.last_error
+    end
     self.pending[message.id] = nil
     self.responses[message.id] = message
     return message
@@ -393,7 +397,8 @@ function M.run(input, ctx, config, transport, opts)
   })
   client.cwd = session_cwd
   local cancelled = false
-  pcall(maki.async.on_cancel, function(reason)
+  local register_cancel = (opts or {}).cancel_hook or maki.async.on_cancel
+  pcall(register_cancel, function(reason)
     cancelled = reason or "cancelled"
     local spawned = pcall(maki.async.spawn, function()
       client:cancel()
@@ -451,6 +456,9 @@ function M.run(input, ctx, config, transport, opts)
     local message = "acp: " .. tostring(result)
     if message:find("Missing API key", 1, true) then
       message = message .. "\nRun `vibe --setup` to sign in to Vibe."
+    end
+    if message:find("with code 127", 1, true) or message:find("command not found", 1, true) then
+      message = message .. "\nInstall Mistral Vibe and run `vibe --setup`."
     end
     if worktree and not config.keep_worktree then
       Worktree.remove(worktree, cwd, scope)

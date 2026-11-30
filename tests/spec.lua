@@ -68,9 +68,6 @@ th.case("jsonrpc_round_trips_and_rejects_bad_lines", function()
   th.eq(bad, nil)
   th.eq(bad_err, "empty message")
 
-  local sequence = { value = 0 }
-  th.eq(JsonRpc.next_id(sequence), 1)
-  th.eq(JsonRpc.next_id(sequence), 2)
 end)
 
 local function fake_transport(script)
@@ -109,6 +106,8 @@ local function fake_transport(script)
   end
   function transport:stop()
     self.stopped = true
+    self.crash = true
+    self.exit_code = 0
   end
   function transport:stderr_tail()
     return self.stderr or ""
@@ -317,6 +316,65 @@ end)
 th.case("transport_default_scope_is_task", function()
   local Transport = require("maki_acp.transport")
   th.eq(Transport.DEFAULT_SCOPE, "task")
+end)
+
+th.case("unexpected_response_ids_are_reported", function()
+  local transport = fake_transport(function() end)
+  local client = Client.new(transport, {})
+  local message, err = client:handle(JsonRpc.encode({
+    jsonrpc = "2.0",
+    id = 99,
+    result = {},
+  }))
+  th.eq(message, nil)
+  th.has(err, "unexpected response id 99")
+end)
+
+th.case("cancel_hook_stops_the_agent", function()
+  local registered
+  local transport
+  transport = fake_transport(function(message)
+    if message.method == "initialize" then
+      return reply(message, { protocolVersion = 1 })
+    elseif message.method == "session/new" then
+      return reply(message, { sessionId = "s1" })
+    elseif message.method == "session/set_mode" then
+      return reply(message, {})
+    elseif message.method == "session/prompt" then
+      registered("cancelled")
+    end
+  end)
+  local out = Client.run({ task = "x" }, {}, {
+    agent = "vibe",
+    command = "fake-acp",
+    profile = "read",
+    allow_shell = false,
+  }, transport, {
+    prompt_timeout_ms = 1000,
+    cancel_hook = function(fn)
+      registered = fn
+    end,
+  })
+  th.eq(out.is_error, true)
+  th.has(out.llm_output, "cancelled")
+end)
+
+th.case("exit_127_reports_install_guidance", function()
+  local transport = fake_transport(function(message, state)
+    if message.method == "initialize" then
+      state.crash = true
+      state.exit_code = 127
+      state.stderr = "vibe-acp: command not found"
+    end
+  end)
+  local out = Client.run({ task = "x" }, {}, {
+    agent = "vibe",
+    command = "fake-acp",
+    profile = "read",
+    allow_shell = false,
+  }, transport)
+  th.eq(out.is_error, true)
+  th.has(out.llm_output, "Install Mistral Vibe")
 end)
 
 th.report()
