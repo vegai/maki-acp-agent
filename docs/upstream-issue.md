@@ -1,6 +1,6 @@
 # Lua job API: stdin pipes for ACP clients
 
-Draft issue for `tontinton/maki`. Not posted.
+<!-- Draft for tontinton/maki. Not posted. -->
 
 ## Proposal
 

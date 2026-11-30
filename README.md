@@ -4,9 +4,8 @@ Hand a task to an ACP agent, starting with Mistral Vibe, from maki. The agent
 runs its own loop and tools; maki decides whether the task starts, which
 profile it uses, and how each of the agent's approval requests is answered.
 
-This repository is the third-party plugin described in
-`~/git/maki-vibe-acp-plan.md`. The maki side needs the job stdin API
-(`jobstart{ stdin = "pipe" }`, `chansend`, `chanclose`), which is not in a
+This repository is a third-party plugin. The maki side needs the job stdin
+API (`jobstart{ stdin = "pipe" }`, `chansend`, `chanclose`), which is not in a
 released maki yet.
 
 ## Requirements
