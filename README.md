@@ -26,7 +26,9 @@ maki.pack.add({
 
 ## Configure
 
-One agent per install for v1:
+On install, approve `run`, `fs_read` and `fs_write`: the agent needs a job
+with a stdin pipe, and the code profile needs the state directory and worktree
+paths. One agent per install for v1:
 
 ```lua
 maki.setup({
