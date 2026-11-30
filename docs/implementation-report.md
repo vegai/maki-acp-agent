@@ -100,7 +100,26 @@ Spike facts that changed the plan:
   Set it to the first release containing the API before publishing.
 - **Live test cost**: the one live run used about 20k Vibe tokens.
 
-## Exact commands to publish / finish
+## Decisions (2026-11-30)
+
+1. **Repo layout:** the plugin is separate software: pure Lua, no maki core
+   code, installed through `maki.pack.add`, with its own version and license.
+   The only maki change is the upstream job API on `vegai/maki` branch
+   `feat/lua-job-stdin`. If you prefer one repository, the plugin can be moved
+   to another branch under `vegai/maki`, but then it is a fork addition rather
+   than a third-party plugin. Not moved without confirmation.
+2. **Upstream issue/PR:** postponed until the plugin has had the planned
+   reviews and testing. The drafts and commands below stay ready.
+3. **`allow_shell`:** per-agent, as implemented. It is not a per-call argument.
+   A per-call argument would let the model choose the shell gate; that decision
+   belongs to the user's configuration.
+4. **Billing:** left to the Mistral provider's `/usage`. The plugin does not
+   read `/billing/budget`; it reports the ACP turn's token usage instead.
+5. **Policy:** a written support question is drafted in
+   `docs/support-question.md`; it is not a blocker. The cautious evidence and
+   docs wording stay until a direct answer arrives.
+
+## Exact commands to publish / finish (postponed)
 
 maki job API PR:
 
@@ -141,14 +160,10 @@ cargo run -p maki-docgen
 # review, branch, push, open the docs PR
 ```
 
-## Questions for you
+## Remaining questions
 
-1. Publish the plugin as `vegai/maki-acp-agent` (MIT), or another name/owner?
-2. Send the upstream issue separately, or let the job API PR carry the
-   proposal?
-3. `allow_shell` stays a per-agent config flag (current design), or should it
-   be a per-call argument?
-4. Should the plugin read `/billing/budget` after each call, or leave usage to
-   the Mistral provider's `/usage`?
-5. If you want a primary policy statement, do you want to ask Mistral support
-   in writing before the docs PR?
+1. Confirm the plugin stays a separate repo (`vegai/maki-acp-agent`) rather
+   than moving under `vegai/maki`. The design and upstream CONTRIBUTING both
+   point to a separate third-party plugin.
+2. When the reviews are done, publish as `vegai/maki-acp-agent` (MIT), or
+   another name/owner?

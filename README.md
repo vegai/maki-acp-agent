@@ -91,6 +91,14 @@ trailing `*`. Do not use it unless shell and edits are intended.
 - Gaps: untracked input files, submodules, symlinks, and path normalization
   are not fully covered. Treat the worktree as best-effort isolation.
 
+## Usage and billing
+
+The plugin does not read `/billing/budget`. The Mistral provider already owns
+`/usage` and the account budget; each ACP turn reports Vibe's own
+`session/prompt` token usage in the tool output. Keeping billing in the
+provider avoids a second credential path, a duplicate HTTP call per task, and
+a stale per-task reading.
+
 ## Security
 
 - maki's tools, permission rules and denied paths do not apply inside the
