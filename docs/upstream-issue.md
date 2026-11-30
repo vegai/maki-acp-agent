@@ -34,14 +34,15 @@ belong in the bundled plugins.
 
 ## Why these names and semantics
 
-They match Neovim's `jobstart` / `chansend` / `chanclose`, so a plugin written
-for Neovim works with maki. `stdin = "null"` stays the default because a job
+They match Neovim's `jobstart` / `chansend` / `chanclose` names and semantics,
+with the error-return differences documented below, so a plugin written for
+Neovim needs few changes. `stdin = "null"` stays the default because a job
 that reads an open pipe with no data hangs; Neovim's `"pipe"` default is the
 opposite trade-off.
 
 ## Implementation
 
-A branch is being prepared as `feat/lua-job-stdin`:
+A branch is prepared and tested as `feat/lua-job-stdin`:
 
 - `JobStore::stdin_writer` / `take_stdin`, a bounded byte queue and a writer
   task; no Lua in `Drop`.
