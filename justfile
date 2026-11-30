@@ -1,13 +1,15 @@
 default:
     @just --list
 
-test: test-unit
+test: test-unit test-job
 
 test-unit:
     MAKI_BIN="${MAKI_BIN:-maki}" tests/run.sh
 
 test-job:
     MAKI_ACP_JOB_TESTS=1 MAKI_BIN="${MAKI_BIN:-$HOME/git/maki/target/debug/maki}" tests/run.sh
+
+test-fixtures: test-job
 
 test-live:
     MAKI_ACP_LIVE=1 MAKI_BIN="${MAKI_BIN:-$HOME/git/maki/target/debug/maki}" tests/run.sh
