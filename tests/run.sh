@@ -27,3 +27,16 @@ if ! grep -q 'ACP_SPEC_DONE' "$tmp/out"; then
   cat "$tmp/out" >&2
   exit 1
 fi
+
+if ! XDG_CONFIG_HOME="$tmp" XDG_DATA_HOME="$tmp/data" XDG_STATE_HOME="$tmp/state" XDG_CACHE_HOME="$tmp/cache" \
+  "$maki_bin" prompt --tools --names >"$tmp/tools" 2>"$tmp/tools.err"; then
+  cat "$tmp/tools.err" >&2
+  exit 1
+fi
+
+if ! grep -qx 'acp' "$tmp/tools"; then
+  echo "the acp tool did not register" >&2
+  cat "$tmp/tools.err" >&2
+  cat "$tmp/tools" >&2
+  exit 1
+fi
