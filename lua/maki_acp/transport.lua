@@ -2,6 +2,8 @@ local M = {}
 
 M.__index = M
 
+M.DEFAULT_SCOPE = "task"
+
 local JOB_WAIT_TIMEOUT_ERR = "jobwait: timed out"
 local JOB_UNWAITABLE_ERR = "jobwait: unknown job id or already waited"
 local STDERR_TAIL_LINES = 20
@@ -15,7 +17,7 @@ function M:start(command, cwd, env, opts)
     stdin = "pipe",
     cwd = cwd,
     env = env,
-    scope = (opts or {}).scope or "task",
+    scope = (opts or {}).scope or M.DEFAULT_SCOPE,
     on_stdout = function(_, line)
       if self.on_line then
         self.on_line(line)

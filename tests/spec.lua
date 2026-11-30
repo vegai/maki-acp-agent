@@ -155,7 +155,7 @@ th.case("client_runs_a_turn_over_an_injected_transport", function()
     allow_shell = false,
   }, transport)
   th.eq(out.is_error, false, out.llm_output)
-  th.eq(out.llm_output, "hello world")
+  th.has(out.llm_output, "hello world")
   th.eq(transport.command, "fake-acp")
   th.eq(transport.stopped, true)
   th.eq(transport.sent[1].method, "initialize")
@@ -201,7 +201,7 @@ th.case("read_profile_rejects_permission_requests", function()
     allow_shell = false,
   }, transport)
   th.eq(out.is_error, false, out.llm_output)
-  th.eq(out.llm_output, "(no reply)")
+  th.has(out.llm_output, "(no reply)")
 end)
 
 th.case("missing_key_error_tells_the_user_to_set_up_vibe", function()
@@ -252,6 +252,71 @@ th.case("malformed_lines_are_kept_for_diagnostics", function()
   th.eq(message, nil)
   th.eq(err, "invalid JSON: expected ident at line 1 column 2")
   th.has(client.last_error, "invalid JSON")
+end)
+
+th.case("code_profile_permissions_are_path_scoped", function()
+  local client = {
+    cwd = "/repo",
+    tool_calls = {
+      read = { kind = "read" },
+      inside = { kind = "edit", rawInput = { filePath = "/repo/sub/file" } },
+      dotdot = { kind = "edit", rawInput = { filePath = "/repo/../etc/passwd" } },
+      outside = { kind = "edit", rawInput = { filePath = "/other/file" } },
+      relative = { kind = "edit", rawInput = { filePath = "file" } },
+      shell = { kind = "execute", rawInput = { command = "rm -rf /" } },
+    },
+  }
+  local function decide(profile, allow_shell, id)
+    return Client.permission_for(profile, { allow_shell = allow_shell })({
+      toolCall = { toolCallId = id },
+    }, client)
+  end
+  th.eq(decide("code", false, "read"), "allow_once")
+  th.eq(decide("code", false, "inside"), "allow_once")
+  th.eq(decide("code", false, "dotdot"), "reject_once")
+  th.eq(decide("code", false, "outside"), "reject_once")
+  th.eq(decide("code", false, "relative"), "reject_once")
+  th.eq(decide("code", false, "shell"), "reject_once")
+  th.eq(decide("code", true, "shell"), "allow_once")
+  th.eq(decide("read", true, "read"), "reject_once")
+end)
+
+th.case("unknown_server_requests_get_method_not_found", function()
+  local transport = fake_transport(function() end)
+  local client = Client.new(transport, {})
+  client:handle(JsonRpc.encode({
+    jsonrpc = "2.0",
+    id = 7,
+    method = "fs/read_text_file",
+    params = {},
+  }))
+  th.eq(transport.sent[1].id, 7)
+  th.eq(transport.sent[1].error.code, -32601)
+end)
+
+th.case("prompt_timeout_is_injectable", function()
+  local transport = fake_transport(function(message)
+    if message.method == "initialize" then
+      return reply(message, { protocolVersion = 1 })
+    elseif message.method == "session/new" then
+      return reply(message, { sessionId = "s1" })
+    elseif message.method == "session/set_mode" then
+      return reply(message, {})
+    end
+  end)
+  local out = Client.run({ task = "x" }, {}, {
+    agent = "vibe",
+    command = "fake-acp",
+    profile = "read",
+    allow_shell = false,
+  }, transport, { prompt_timeout_ms = 1 })
+  th.eq(out.is_error, true)
+  th.has(out.llm_output, "timed out")
+end)
+
+th.case("transport_default_scope_is_task", function()
+  local Transport = require("maki_acp.transport")
+  th.eq(Transport.DEFAULT_SCOPE, "task")
 end)
 
 th.report()

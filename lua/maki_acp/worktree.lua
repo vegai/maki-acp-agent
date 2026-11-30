@@ -1,6 +1,7 @@
 local M = {}
 
 local COMMAND_TIMEOUT_MS = 60 * 1000
+local JOB_WAIT_TIMEOUT_ERR = "jobwait: timed out"
 local TAIL_LINES = 1024
 local UNIQUE_RANGE = 900000
 
@@ -19,6 +20,9 @@ local function run(command, cwd, scope)
   end
   local result, wait_err = maki.fn.jobwait(id, COMMAND_TIMEOUT_MS)
   if not result then
+    if wait_err == JOB_WAIT_TIMEOUT_ERR then
+      maki.fn.jobstop(id)
+    end
     return nil, wait_err
   end
   return {

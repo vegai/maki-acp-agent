@@ -29,6 +29,8 @@ function M.new(transport, opts)
     tool_calls = {},
     message_text = "",
     session_id = nil,
+    init_timeout = (opts or {}).init_timeout_ms or INIT_TIMEOUT_MS,
+    prompt_timeout = (opts or {}).prompt_timeout_ms or PROMPT_TIMEOUT_MS,
   }, M)
   transport.on_line = function(line)
     self:handle(line)
@@ -165,6 +167,9 @@ function M:wait(id, timeout_ms)
       return nil, "timed out waiting for response" .. detail
     end
     local status, err = self.transport:pump(PUMP_MS)
+    if not self.pending[id] then
+      break
+    end
     if status == "exit" then
       self.pending[id] = nil
       local code = self.transport.exit_code
@@ -200,7 +205,7 @@ function M:initialize()
   if not id then
     return nil, err
   end
-  local result, wait_err = self:wait(id, INIT_TIMEOUT_MS)
+  local result, wait_err = self:wait(id, self.init_timeout)
   if not result then
     return nil, wait_err
   end
@@ -219,7 +224,7 @@ function M:new_session(cwd)
   if not id then
     return nil, err
   end
-  local result, wait_err = self:wait(id, INIT_TIMEOUT_MS)
+  local result, wait_err = self:wait(id, self.init_timeout)
   if not result then
     return nil, wait_err
   end
@@ -242,7 +247,7 @@ function M:set_mode(mode)
   if not id then
     return nil, err
   end
-  return self:wait(id, INIT_TIMEOUT_MS)
+  return self:wait(id, self.init_timeout)
 end
 
 function M:prompt(text)
@@ -256,7 +261,7 @@ function M:prompt(text)
   if not id then
     return nil, err
   end
-  return self:wait(id, PROMPT_TIMEOUT_MS)
+  return self:wait(id, self.prompt_timeout)
 end
 
 function M:cancel()
@@ -273,7 +278,18 @@ local function inside(path, root)
   if type(path) ~= "string" or type(root) ~= "string" then
     return false
   end
-  return path == root or path:sub(1, #root + 1) == root .. "/"
+  if path == root then
+    return true
+  end
+  if path:sub(1, 1) ~= "/" or path:sub(1, #root + 1) ~= root .. "/" then
+    return false
+  end
+  for segment in path:sub(#root + 2):gmatch("[^/]+") do
+    if segment == ".." then
+      return false
+    end
+  end
+  return true
 end
 
 local function permission_for(profile, config)
@@ -339,17 +355,46 @@ function M.run(input, ctx, config, transport, opts)
     VIBE_ENABLED_TOOLS = encoded,
   }, { scope = scope })
   if not started then
+    local message = "acp: cannot start the agent: " .. tostring(start_err)
+    if tostring(start_err):lower():find("no such file") or tostring(start_err):lower():find("not found") then
+      message = message .. "\nInstall Mistral Vibe and run `vibe --setup`."
+    end
     if worktree and not config.keep_worktree then
       Worktree.remove(worktree, cwd, scope)
     end
-    return { llm_output = "acp: cannot start the agent: " .. tostring(start_err), is_error = true }
+    return { llm_output = message, is_error = true }
   end
 
-  local client = M.new(transport, { permission = permission_for(profile, config) })
+  local view = nil
+  local on_tool = nil
+  if ctx and ctx.live_buf then
+    local ok, buf = pcall(maki.ui.buf)
+    if ok and buf then
+      view = buf
+      pcall(function()
+        ctx:live_buf(buf)
+        buf:line({ { "acp " .. config.agent .. " " .. profile, "dim" } })
+      end)
+      on_tool = function(row)
+        local label = row.title or row.kind
+        if label then
+          pcall(function()
+            view:line({ { tostring(label), "dim" } })
+          end)
+        end
+      end
+    end
+  end
+  local client = M.new(transport, {
+    permission = permission_for(profile, config),
+    on_tool = on_tool,
+    init_timeout_ms = (opts or {}).init_timeout_ms,
+    prompt_timeout_ms = (opts or {}).prompt_timeout_ms,
+  })
   client.cwd = session_cwd
   local cancelled = false
-  pcall(maki.async.on_cancel, function()
-    cancelled = true
+  pcall(maki.async.on_cancel, function(reason)
+    cancelled = reason or "cancelled"
     local spawned = pcall(maki.async.spawn, function()
       client:cancel()
       maki.async.sleep(100)
@@ -364,7 +409,7 @@ function M.run(input, ctx, config, transport, opts)
     if not init then
       error(err, 0)
     end
-    local session, session_err = client:new_session(cwd)
+    local session, session_err = client:new_session(session_cwd)
     if not session then
       error(session_err, 0)
     end
@@ -379,8 +424,18 @@ function M.run(input, ctx, config, transport, opts)
     if response.stopReason == "cancelled" then
       error("cancelled", 0)
     end
+    local usage = response.usage and response.usage.totalTokens
+    local suffix = string.format(
+      "\n\n[acp %s %s%s]",
+      config.agent,
+      profile,
+      usage and (" " .. tostring(usage) .. " tokens") or ""
+    )
     return {
-      llm_output = client.message_text ~= "" and client.message_text or "(no reply)",
+      llm_output = (client.message_text ~= "" and client.message_text or "(no reply)") .. suffix,
+      profile = profile,
+      agent = config.agent,
+      usage = response.usage,
       is_error = false,
     }
   end)
@@ -390,7 +445,7 @@ function M.run(input, ctx, config, transport, opts)
     if worktree and not config.keep_worktree then
       Worktree.remove(worktree, cwd, scope)
     end
-    return { llm_output = "acp: cancelled", is_error = true }
+    return { llm_output = "acp: " .. tostring(cancelled), is_error = true }
   end
   if not ok then
     local message = "acp: " .. tostring(result)
@@ -417,5 +472,7 @@ function M.run(input, ctx, config, transport, opts)
   end
   return result
 end
+
+M.permission_for = permission_for
 
 return M
