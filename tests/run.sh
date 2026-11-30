@@ -21,6 +21,40 @@ if ! XDG_CONFIG_HOME="$tmp" XDG_DATA_HOME="$tmp/data" XDG_STATE_HOME="$tmp/state
   exit 1
 fi
 
+if [ "${MAKI_ACP_JOB_TESTS:-0}" = "1" ]; then
+  sed "s|@FAKE_AGENT@|$root/tests/fake_acp_agent.py|" "$root/tests/job_spec.lua" >"$tmp/maki/lua/job_spec.lua"
+  printf 'require("spec")\nrequire("job_spec")\n' >"$tmp/maki/init.lua"
+  if ! XDG_CONFIG_HOME="$tmp" XDG_DATA_HOME="$tmp/data" XDG_STATE_HOME="$tmp/state" XDG_CACHE_HOME="$tmp/cache" \
+    "$maki_bin" prompt system >"$tmp/job_out" 2>"$tmp/job_err"; then
+    cat "$tmp/job_err" >&2
+    cat "$tmp/job_out" >&2
+    exit 1
+  fi
+  if ! grep -q 'ACP_JOB_SPEC_DONE' "$tmp/job_out"; then
+    echo "job spec did not reach the completion sentinel" >&2
+    cat "$tmp/job_err" >&2
+    cat "$tmp/job_out" >&2
+    exit 1
+  fi
+fi
+
+if [ "${MAKI_ACP_LIVE:-0}" = "1" ]; then
+  ln -s "$root/tests/live_spec.lua" "$tmp/maki/lua/live_spec.lua"
+  printf 'require("spec")\nrequire("live_spec")\n' >"$tmp/maki/init.lua"
+  if ! XDG_CONFIG_HOME="$tmp" XDG_DATA_HOME="$tmp/data" XDG_STATE_HOME="$tmp/state" XDG_CACHE_HOME="$tmp/cache" \
+    "$maki_bin" prompt system >"$tmp/live_out" 2>"$tmp/live_err"; then
+    cat "$tmp/live_err" >&2
+    cat "$tmp/live_out" >&2
+    exit 1
+  fi
+  if ! grep -q 'ACP_LIVE_SPEC_DONE' "$tmp/live_out"; then
+    echo "live spec did not reach the completion sentinel" >&2
+    cat "$tmp/live_err" >&2
+    cat "$tmp/live_out" >&2
+    exit 1
+  fi
+fi
+
 if ! grep -q 'ACP_SPEC_DONE' "$tmp/out"; then
   echo "spec did not reach the completion sentinel" >&2
   cat "$tmp/err" >&2

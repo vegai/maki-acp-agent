@@ -10,7 +10,7 @@ function M.decode(line)
   end
   local message, err = maki.json.decode(line)
   if not message then
-    return nil, err
+    return nil, "invalid JSON: " .. tostring(err)
   end
   if type(message) ~= "table" then
     return nil, "message is not an object"

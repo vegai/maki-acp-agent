@@ -1,11 +1,421 @@
+local JsonRpc = require("maki_acp.jsonrpc")
+local Worktree = require("maki_acp.worktree")
+
 local M = {}
 
-function M.run(input, _ctx, config, transport)
-  transport = transport or require("maki_acp.transport").new()
-  if not transport.run then
-    return { llm_output = "acp: not implemented", is_error = true }
+M.__index = M
+
+local PROTOCOL_VERSION = 1
+local INIT_TIMEOUT_MS = 60 * 1000
+local PROMPT_TIMEOUT_MS = 10 * 60 * 1000
+local PUMP_MS = 25
+local EMPTY_ARRAY = maki.json.decode("[]")
+
+local function now_ms()
+  if maki.uv.gettimeofday then
+    local sec, usec = maki.uv.gettimeofday()
+    return sec * 1000 + math.floor(usec / 1000)
   end
-  return transport:run(input, config)
+  return os.time() * 1000
+end
+
+function M.new(transport, opts)
+  local self = setmetatable({
+    transport = transport,
+    opts = opts or {},
+    next_id = 0,
+    pending = {},
+    responses = {},
+    tool_calls = {},
+    message_text = "",
+    session_id = nil,
+  }, M)
+  transport.on_line = function(line)
+    self:handle(line)
+  end
+  return self
+end
+
+function M:send(message)
+  local line, err = JsonRpc.encode(message)
+  if not line then
+    return nil, err
+  end
+  return self.transport:send(line .. "\n")
+end
+
+function M:request(method, params)
+  self.next_id = self.next_id + 1
+  local id = self.next_id
+  self.pending[id] = method
+  local sent, err = self:send({
+    jsonrpc = "2.0",
+    id = id,
+    method = method,
+    params = params,
+  })
+  if not sent then
+    self.pending[id] = nil
+    return nil, err
+  end
+  return id
+end
+
+function M:notify(method, params)
+  return self:send({ jsonrpc = "2.0", method = method, params = params })
+end
+
+function M:respond(id, result)
+  return self:send({ jsonrpc = "2.0", id = id, result = result })
+end
+
+function M:respond_error(id, code, message)
+  return self:send({
+    jsonrpc = "2.0",
+    id = id,
+    error = { code = code, message = message },
+  })
+end
+
+function M:handle(line)
+  local message, err = JsonRpc.decode(line)
+  if not message then
+    self.last_error = err
+    return nil, err
+  end
+  if message.id ~= nil and (message.result ~= nil or message.error ~= nil) then
+    self.pending[message.id] = nil
+    self.responses[message.id] = message
+    return message
+  end
+  if message.method then
+    if message.id ~= nil then
+      return self:server_request(message)
+    end
+    return self:notification(message)
+  end
+  return nil, "message has no result, error or method"
+end
+
+function M:server_request(message)
+  if message.method == "session/request_permission" then
+    return self:respond(message.id, self:permission(message.params))
+  end
+  return self:respond_error(
+    message.id,
+    -32601,
+    "method not found: " .. tostring(message.method)
+  )
+end
+
+function M:permission(params)
+  local options = params.options or {}
+  local chosen = self.opts.permission and self.opts.permission(params, self) or "reject_once"
+  for _, option in ipairs(options) do
+    if option.optionId == chosen then
+      return { outcome = { outcome = "selected", optionId = chosen } }
+    end
+  end
+  for _, option in ipairs(options) do
+    if option.optionId == "reject_once" then
+      return { outcome = { outcome = "selected", optionId = "reject_once" } }
+    end
+  end
+  return { outcome = { outcome = "cancelled" } }
+end
+
+function M:notification(message)
+  if message.method ~= "session/update" then
+    self.last_method = message.method
+    return message
+  end
+  local update = (message.params or {}).update or {}
+  local kind = update.sessionUpdate
+  if kind == "agent_message_chunk" then
+    local content = update.content
+    if type(content) == "table" and content.type == "text" and type(content.text) == "string" then
+      self.message_text = self.message_text .. content.text
+    end
+  elseif kind == "tool_call" or kind == "tool_call_update" then
+    local id = update.toolCallId
+    if id then
+      local row = self.tool_calls[id] or {}
+      for key, value in pairs(update) do
+        row[key] = value
+      end
+      self.tool_calls[id] = row
+      if self.opts.on_tool then
+        self.opts.on_tool(row, self)
+      end
+    end
+  elseif kind == "usage_update" then
+    self.usage = update.usage or update
+  elseif kind == "current_mode_update" then
+    self.mode = update.currentModeId
+  end
+  return message
+end
+
+function M:wait(id, timeout_ms)
+  local deadline = now_ms() + (timeout_ms or PROMPT_TIMEOUT_MS)
+  while self.pending[id] do
+    if now_ms() >= deadline then
+      self.pending[id] = nil
+      local detail = self.last_error and (" (last bad line: " .. tostring(self.last_error) .. ")") or ""
+      return nil, "timed out waiting for response" .. detail
+    end
+    local status, err = self.transport:pump(PUMP_MS)
+    if status == "exit" then
+      self.pending[id] = nil
+      local code = self.transport.exit_code
+      local tail = self.transport.stderr_tail and self.transport:stderr_tail() or ""
+      return nil, "agent exited"
+        .. (code and (" with code " .. tostring(code)) or "")
+        .. (tail ~= "" and ("\n" .. tail) or "")
+    end
+    if not status and err then
+      self.pending[id] = nil
+      return nil, err
+    end
+  end
+  local response = self.responses[id]
+  if not response then
+    return nil, "no response"
+  end
+  if response.error then
+    return nil, response.error.message or JsonRpc.encode(response.error) or "request failed"
+  end
+  return response.result or {}
+end
+
+function M:initialize()
+  local id, err = self:request("initialize", {
+    protocolVersion = PROTOCOL_VERSION,
+    clientCapabilities = {
+      fs = { readTextFile = false, writeTextFile = false },
+      terminal = false,
+    },
+    clientInfo = { name = "maki", version = tostring(maki.version()) },
+  })
+  if not id then
+    return nil, err
+  end
+  local result, wait_err = self:wait(id, INIT_TIMEOUT_MS)
+  if not result then
+    return nil, wait_err
+  end
+  if result.protocolVersion ~= PROTOCOL_VERSION then
+    return nil, "unsupported protocol version " .. tostring(result.protocolVersion)
+  end
+  self.init = result
+  return result
+end
+
+function M:new_session(cwd)
+  local id, err = self:request("session/new", {
+    cwd = cwd,
+    mcpServers = EMPTY_ARRAY,
+  })
+  if not id then
+    return nil, err
+  end
+  local result, wait_err = self:wait(id, INIT_TIMEOUT_MS)
+  if not result then
+    return nil, wait_err
+  end
+  if type(result.sessionId) ~= "string" then
+    return nil, "session/new returned no session id"
+  end
+  self.session_id = result.sessionId
+  self.session = result
+  return result
+end
+
+function M:set_mode(mode)
+  if not self.session_id then
+    return nil, "no session"
+  end
+  local id, err = self:request("session/set_mode", {
+    sessionId = self.session_id,
+    modeId = mode,
+  })
+  if not id then
+    return nil, err
+  end
+  return self:wait(id, INIT_TIMEOUT_MS)
+end
+
+function M:prompt(text)
+  if not self.session_id then
+    return nil, "no session"
+  end
+  local id, err = self:request("session/prompt", {
+    sessionId = self.session_id,
+    prompt = { { type = "text", text = text } },
+  })
+  if not id then
+    return nil, err
+  end
+  return self:wait(id, PROMPT_TIMEOUT_MS)
+end
+
+function M:cancel()
+  if self.session_id then
+    self:notify("session/cancel", { sessionId = self.session_id })
+  end
+end
+
+function M:stop()
+  self.transport:stop()
+end
+
+local function inside(path, root)
+  if type(path) ~= "string" or type(root) ~= "string" then
+    return false
+  end
+  return path == root or path:sub(1, #root + 1) == root .. "/"
+end
+
+local function permission_for(profile, config)
+  return function(params, client)
+    if profile == "read" then
+      return "reject_once"
+    end
+    local tool = client.tool_calls[params.toolCall and params.toolCall.toolCallId]
+    if not tool then
+      return "reject_once"
+    end
+    if tool.kind == "read" then
+      return "allow_once"
+    end
+    if tool.kind == "edit" then
+      local path = tool.rawInput and tool.rawInput.filePath
+      local root = client.cwd
+      return inside(path, root) and "allow_once" or "reject_once"
+    end
+    if tool.kind == "execute" then
+      if not config.allow_shell then
+        return "reject_once"
+      end
+      return "allow_once"
+    end
+    return "reject_once"
+  end
+end
+
+function M.run(input, ctx, config, transport, opts)
+  if type(input.task) ~= "string" or input.task:match("^%s*$") then
+    return { llm_output = "acp: task must be a non-blank string", is_error = true }
+  end
+  local profile = input.profile or config.profile
+  if profile ~= "read" and profile ~= "code" then
+    return { llm_output = 'acp: profile must be "read" or "code"', is_error = true }
+  end
+  local scope = (opts or {}).scope or "task"
+  local cwd = (opts or {}).cwd or maki.uv.cwd()
+  if not cwd then
+    return { llm_output = "acp: cannot determine the working directory", is_error = true }
+  end
+  local worktree = nil
+  local session_cwd = cwd
+  if profile == "code" then
+    local created, create_err = Worktree.create(cwd, scope)
+    if not created then
+      return { llm_output = "acp: " .. tostring(create_err), is_error = true }
+    end
+    worktree = created
+    session_cwd = worktree.dir
+  end
+  local tools = profile == "read"
+    and { "read_file", "grep", "todo" }
+    or { "read_file", "grep", "todo", "write_file", "edit", "bash" }
+  local encoded, encode_err = maki.json.encode(tools)
+  if not encoded then
+    return { llm_output = "acp: cannot encode the tool list: " .. tostring(encode_err), is_error = true }
+  end
+
+  transport = transport or require("maki_acp.transport").new()
+  local started, start_err = transport:start(config.command, session_cwd, {
+    VIBE_ENABLED_TOOLS = encoded,
+  }, { scope = scope })
+  if not started then
+    if worktree and not config.keep_worktree then
+      Worktree.remove(worktree, cwd, scope)
+    end
+    return { llm_output = "acp: cannot start the agent: " .. tostring(start_err), is_error = true }
+  end
+
+  local client = M.new(transport, { permission = permission_for(profile, config) })
+  client.cwd = session_cwd
+  local cancelled = false
+  pcall(maki.async.on_cancel, function()
+    cancelled = true
+    local spawned = pcall(maki.async.spawn, function()
+      client:cancel()
+      maki.async.sleep(100)
+      transport:stop()
+    end)
+    if not spawned then
+      transport:stop()
+    end
+  end)
+  local ok, result = pcall(function()
+    local init, err = client:initialize()
+    if not init then
+      error(err, 0)
+    end
+    local session, session_err = client:new_session(cwd)
+    if not session then
+      error(session_err, 0)
+    end
+    local _, mode_err = client:set_mode("ask")
+    if mode_err then
+      error(mode_err, 0)
+    end
+    local response, prompt_err = client:prompt(input.task)
+    if not response then
+      error(prompt_err, 0)
+    end
+    if response.stopReason == "cancelled" then
+      error("cancelled", 0)
+    end
+    return {
+      llm_output = client.message_text ~= "" and client.message_text or "(no reply)",
+      is_error = false,
+    }
+  end)
+
+  client:stop()
+  if cancelled then
+    if worktree and not config.keep_worktree then
+      Worktree.remove(worktree, cwd, scope)
+    end
+    return { llm_output = "acp: cancelled", is_error = true }
+  end
+  if not ok then
+    local message = "acp: " .. tostring(result)
+    if message:find("Missing API key", 1, true) then
+      message = message .. "\nRun `vibe --setup` to sign in to Vibe."
+    end
+    if worktree and not config.keep_worktree then
+      Worktree.remove(worktree, cwd, scope)
+    end
+    return { llm_output = message, is_error = true }
+  end
+  if worktree then
+    local collected = Worktree.diff(worktree, scope)
+    local rendered = Worktree.render(worktree, collected)
+    if config.keep_worktree then
+      rendered = "Worktree kept at " .. worktree.dir .. "\n\n" .. rendered
+    else
+      local removed, remove_err = Worktree.remove(worktree, cwd, scope)
+      if not removed then
+        rendered = "Worktree kept at " .. worktree.dir .. " (remove failed: " .. tostring(remove_err) .. ")\n\n" .. rendered
+      end
+    end
+    result.llm_output = (result.llm_output or "") .. "\n\n" .. rendered
+  end
+  return result
 end
 
 return M

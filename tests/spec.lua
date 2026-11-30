@@ -73,16 +73,185 @@ th.case("jsonrpc_round_trips_and_rejects_bad_lines", function()
   th.eq(JsonRpc.next_id(sequence), 2)
 end)
 
-th.case("client_uses_the_injected_transport", function()
-  local called = false
-  local out = Client.run({ task = "x" }, {}, { profile = "read" }, {
-    run = function(_, input, config)
-      called = input.task == "x" and config.profile == "read"
-      return "transport-ok"
-    end,
-  })
-  th.eq(out, "transport-ok")
-  th.eq(called, true)
+local function fake_transport(script)
+  local transport = { sent = {}, queue = {} }
+  function transport:start(command, cwd, env, opts)
+    self.command = command
+    self.cwd = cwd
+    self.env = env
+    self.opts = opts
+    return self
+  end
+  function transport:send(line)
+    local message = JsonRpc.decode(line)
+    table.insert(self.sent, message)
+    local replies = script(message, self)
+    if replies then
+      for _, reply in ipairs(replies) do
+        local encoded = JsonRpc.encode(reply)
+        if encoded then
+          table.insert(self.queue, encoded)
+        end
+      end
+    end
+    return #line
+  end
+  function transport:pump()
+    if self.crash then
+      return "exit"
+    end
+    local line = table.remove(self.queue, 1)
+    if line then
+      self.on_line(line)
+      return "line"
+    end
+    return "timeout"
+  end
+  function transport:stop()
+    self.stopped = true
+  end
+  function transport:stderr_tail()
+    return self.stderr or ""
+  end
+  return transport
+end
+
+local function reply(message, result)
+  return { { jsonrpc = "2.0", id = message.id, result = result } }
+end
+
+local function update(session_id, value)
+  return {
+    jsonrpc = "2.0",
+    method = "session/update",
+    params = { sessionId = session_id, update = value },
+  }
+end
+
+local function acp_script(message, transport)
+  if message.method == "initialize" then
+    return reply(message, { protocolVersion = 1, agentCapabilities = {}, authMethods = {} })
+  elseif message.method == "session/new" then
+    return reply(message, { sessionId = "s1" })
+  elseif message.method == "session/set_mode" then
+    th.eq(message.params.modeId, "ask")
+    return reply(message, {})
+  elseif message.method == "session/prompt" then
+    transport.prompt_id = message.id
+    return {
+      update("s1", { sessionUpdate = "agent_message_chunk", content = { type = "text", text = "hello " } }),
+      update("s1", { sessionUpdate = "agent_message_chunk", content = { type = "text", text = "world" } }),
+      { jsonrpc = "2.0", id = message.id, result = { stopReason = "end_turn" } },
+    }
+  end
+end
+
+th.case("client_runs_a_turn_over_an_injected_transport", function()
+  local transport = fake_transport(acp_script)
+  local out = Client.run({ task = "do it" }, {}, {
+    agent = "vibe",
+    command = "fake-acp",
+    profile = "read",
+    allow_shell = false,
+  }, transport)
+  th.eq(out.is_error, false, out.llm_output)
+  th.eq(out.llm_output, "hello world")
+  th.eq(transport.command, "fake-acp")
+  th.eq(transport.stopped, true)
+  th.eq(transport.sent[1].method, "initialize")
+  th.eq(transport.sent[1].params.clientInfo.name, "maki")
+  th.eq(transport.sent[1].params.clientCapabilities.terminal, false)
+end)
+
+th.case("read_profile_rejects_permission_requests", function()
+  local transport
+  transport = fake_transport(function(message, state)
+    if message.method == "initialize" then
+      return reply(message, { protocolVersion = 1 })
+    elseif message.method == "session/new" then
+      return reply(message, { sessionId = "s1" })
+    elseif message.method == "session/set_mode" then
+      return reply(message, {})
+    elseif message.method == "session/prompt" then
+      state.prompt_id = message.id
+      return {
+        {
+          jsonrpc = "2.0",
+          id = 99,
+          method = "session/request_permission",
+          params = {
+            sessionId = "s1",
+            toolCall = { toolCallId = "t1" },
+            options = {
+              { optionId = "allow_once", name = "Allow once", kind = "allow_once" },
+              { optionId = "reject_once", name = "Deny", kind = "reject_once" },
+            },
+          },
+        },
+      }
+    elseif message.id == 99 then
+      th.eq(message.result.outcome.optionId, "reject_once")
+      return reply({ id = state.prompt_id }, { stopReason = "end_turn" })
+    end
+  end)
+  local out = Client.run({ task = "do it" }, {}, {
+    agent = "vibe",
+    command = "fake-acp",
+    profile = "read",
+    allow_shell = false,
+  }, transport)
+  th.eq(out.is_error, false, out.llm_output)
+  th.eq(out.llm_output, "(no reply)")
+end)
+
+th.case("missing_key_error_tells_the_user_to_set_up_vibe", function()
+  local transport = fake_transport(function(message)
+    if message.method == "initialize" then
+      return {
+        {
+          jsonrpc = "2.0",
+          id = message.id,
+          error = { code = -32000, message = "Missing API key for mistral provider." },
+        },
+      }
+    end
+  end)
+  local out = Client.run({ task = "x" }, {}, {
+    agent = "vibe",
+    command = "fake-acp",
+    profile = "read",
+    allow_shell = false,
+  }, transport)
+  th.eq(out.is_error, true)
+  th.has(out.llm_output, "vibe --setup")
+end)
+
+th.case("agent_crash_reports_the_exit_and_stderr", function()
+  local transport = fake_transport(function(message, state)
+    if message.method == "initialize" then
+      state.crash = true
+      state.exit_code = 42
+      state.stderr = "boom"
+    end
+  end)
+  local out = Client.run({ task = "x" }, {}, {
+    agent = "vibe",
+    command = "fake-acp",
+    profile = "read",
+    allow_shell = false,
+  }, transport)
+  th.eq(out.is_error, true)
+  th.has(out.llm_output, "with code 42")
+  th.has(out.llm_output, "boom")
+end)
+
+th.case("malformed_lines_are_kept_for_diagnostics", function()
+  local transport = fake_transport(function() end)
+  local client = Client.new(transport, {})
+  local message, err = client:handle("not json")
+  th.eq(message, nil)
+  th.eq(err, "invalid JSON: expected ident at line 1 column 2")
+  th.has(client.last_error, "invalid JSON")
 end)
 
 th.report()
