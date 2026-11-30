@@ -1,0 +1,26 @@
+diff --git a/plugins/mistral/init.lua b/plugins/mistral/init.lua
+index 03c8b4dd..8c9678e0 100644
+--- a/plugins/mistral/init.lua
++++ b/plugins/mistral/init.lua
+@@ -133,7 +133,7 @@ maki.provider.register({
+   context_window = 128000,
+   aperture = { path_prefix = "/v1" },
+   docs = {
+-    features = "`/usage` shows the plan and the monthly Vibe Code allowance. The allowance shows only when the key has the `see_org_inference_usage` permission",
++    features = "`/usage` shows the plan and the monthly Vibe Code allowance. From 2026-12-01 the \"Vibe / Coding\" plan spends the API allowance, so `/usage` no longer reflects maki's usage against the Vibe allowance. A delegated ACP worker such as https://github.com/vegai/maki-acp-agent drives `vibe-acp` and keeps the task on the Vibe allowance (Mistral support statement; see the plugin docs). The allowance shows only when the key has the `see_org_inference_usage` permission",
+   },
+   models = {
+     {
+diff --git a/site/docs/content/providers/_index.md b/site/docs/content/providers/_index.md
+index a7ba7d48..9456804e 100644
+--- a/site/docs/content/providers/_index.md
++++ b/site/docs/content/providers/_index.md
+@@ -317,7 +317,7 @@ Defaults: deepseek-flash (medium), deepseek-v4-pro (strong)
+ 
+ - **Env var**: `MISTRAL_API_KEY`
+ - **API**: `https://api.mistral.ai/v1`
+-- **Features**: `/usage` shows the plan and the monthly Vibe Code allowance. The allowance shows only when the key has the `see_org_inference_usage` permission
++- **Features**: `/usage` shows the plan and the monthly Vibe Code allowance. From 2026-12-01 the "Vibe / Coding" plan spends the API allowance, so `/usage` no longer reflects maki's usage against the Vibe allowance. A delegated ACP worker such as https://github.com/vegai/maki-acp-agent drives `vibe-acp` and keeps the task on the Vibe allowance (Mistral support statement; see the plugin docs). The allowance shows only when the key has the `see_org_inference_usage` permission
+ 
+ | Tier | Models | Pricing (in/out per 1M tokens) | Context |
+ |------|--------|-------------------------------|---------|

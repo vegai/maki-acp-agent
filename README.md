@@ -127,6 +127,12 @@ just test-live    # opt-in, real vibe-acp; spends Vibe usage
 `just test-job` expects `~/git/maki/target/debug/maki`; override with
 `MAKI_BIN`. `just test-live` also needs a logged-in Vibe.
 
+Local check gaps: `stylua 2.6.0` rejects the Luau syntax option used by maki's
+own `.stylua.toml`, and `luau-analyze` is not installed here, so `just fmt`
+and `just lint` cannot be used as gates in this environment. Run them in maki's
+pinned dev shell. Pure-Lua tests also run on the installed maki; the job and
+live tests require the built branch.
+
 The spike evidence is in [`docs/spike-findings.md`](docs/spike-findings.md);
 the sanitized wire transcripts are under `spike/transcripts/`.
 
