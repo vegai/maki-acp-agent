@@ -26,8 +26,7 @@ happens inside the task; maki's denied paths do not apply there.]]
 function M.setup(options)
   local config, err = Config.validate(options or Config.options())
   if not config then
-    maki.log.warn("acp: " .. err)
-    return
+    error("acp: " .. err)
   end
 
   maki.api.register_tool({
@@ -37,7 +36,7 @@ function M.setup(options)
     schema = SCHEMA,
     permission = "run",
     permission_scopes = function(input)
-      local profile = Config.profile(config, input.profile)
+      local profile = Config.profile(config, input.profile) or "invalid"
       return { scopes = { "acp:" .. config.agent .. ":" .. profile } }
     end,
     handler = function(input, ctx)

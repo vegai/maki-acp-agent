@@ -28,15 +28,42 @@ if ! grep -q 'ACP_SPEC_DONE' "$tmp/out"; then
   exit 1
 fi
 
-if ! XDG_CONFIG_HOME="$tmp" XDG_DATA_HOME="$tmp/data" XDG_STATE_HOME="$tmp/state" XDG_CACHE_HOME="$tmp/cache" \
-  "$maki_bin" prompt --tools --names >"$tmp/tools" 2>"$tmp/tools.err"; then
+mkdir -p "$tmp/smoke/maki/lua"
+ln -s "$root/lua/maki_acp" "$tmp/smoke/maki/lua/maki_acp"
+ln -s "$root/plugin/acp.lua" "$tmp/smoke/maki/lua/acp_entry.lua"
+ln -s "$root/plugin.toml" "$tmp/smoke/maki/plugin.toml"
+printf 'require("acp_entry")\n' >"$tmp/smoke/maki/init.lua"
+
+if ! XDG_CONFIG_HOME="$tmp/smoke" XDG_DATA_HOME="$tmp/smoke/data" XDG_STATE_HOME="$tmp/smoke/state" XDG_CACHE_HOME="$tmp/smoke/cache" \
+  "$maki_bin" prompt --tools >"$tmp/tools.json" 2>"$tmp/tools.err"; then
   cat "$tmp/tools.err" >&2
   exit 1
 fi
 
-if ! grep -qx 'acp' "$tmp/tools"; then
-  echo "the acp tool did not register" >&2
+if ! python3 - "$tmp/tools.json" <<'PY'
+import json
+import sys
+
+text = open(sys.argv[1], encoding="utf-8").read()
+start = text.find("[")
+if start < 0:
+    raise SystemExit("no tool definitions in output")
+tools = json.loads(text[start:])
+tool = next((t for t in tools if t.get("name") == "acp"), None)
+if tool is None:
+    raise SystemExit("the acp tool did not register")
+if not tool.get("description", "").startswith("Hand a task"):
+    raise SystemExit("wrong acp description")
+schema = tool.get("input_schema") or tool.get("parameters") or {}
+profile = schema.get("properties", {}).get("profile", {})
+if profile.get("enum") != ["read", "code"]:
+    raise SystemExit("wrong profile enum")
+if schema.get("required") != ["task"]:
+    raise SystemExit("wrong required fields")
+PY
+then
+  echo "tool definition smoke test failed" >&2
   cat "$tmp/tools.err" >&2
-  cat "$tmp/tools" >&2
+  cat "$tmp/tools.json" >&2
   exit 1
 fi
