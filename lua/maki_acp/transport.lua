@@ -70,11 +70,6 @@ function M:pump(ms)
   return nil, err
 end
 
-function M:close_stdin()
-  if self.job_id then
-    maki.fn.chanclose(self.job_id, "stdin")
-  end
-end
 
 function M:stop()
   if self.job_id then

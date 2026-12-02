@@ -26,9 +26,11 @@ maki.pack.add({
 
 ## Configure
 
-On install, approve `run`, `fs_read` and `fs_write`: the agent needs a job
-with a stdin pipe, and the code profile needs the state directory and worktree
-paths. One agent per install for v1:
+On install, approve `run` and `fs_write`: the agent needs a job with a stdin
+pipe, and the code profile needs the state directory and worktree paths. The
+approval is interactive, so a headless `maki -p` run that installs here cannot
+grant it; the test harness loads the plugin from a local directory instead
+(`tests/run.sh`). One agent per install for v1:
 
 ```lua
 maki.setup({
@@ -71,9 +73,12 @@ trailing `*`. Do not use it unless shell and edits are intended.
 
 ### `read` (default)
 
-- Enables only `read_file`, `grep` and `todo` through `VIBE_ENABLED_TOOLS`.
-  Vibe denies writes and shell commands that are not in the allowlist.
-- Forces approval mode `ask` and rejects every permission request.
+- Enables only `read_file`, `grep` and `todo` through `VIBE_ENABLED_TOOLS`
+  when `agent = "vibe"`. Vibe denies writes and shell commands that are not in
+  the allowlist.
+- Forces approval mode `ask` and rejects every permission request. With
+  another agent the allowlist does not exist, so read-only rests on that
+  agent asking before it writes.
 - Works in the live checkout.
 - Best effort: Vibe's reads ignore maki's denied paths, so a secret readable
   by Vibe stays readable.
@@ -84,8 +89,9 @@ trailing `*`. Do not use it unless shell and edits are intended.
   `git stash create` (uncommitted tracked edits) or `HEAD`.
 - Forces `ask`. Edits inside the worktree are allowed once each; paths outside
   it are rejected. Shell commands are rejected unless `allow_shell = true`.
-- Returns `git diff` plus the untracked file list. Apply the diff with
-  `git apply` through maki's `bash`; the plugin does not apply it.
+- Returns a `git diff` that includes new files. Apply it with `git apply`
+  through maki's `bash`; the plugin does not apply it.
+- Needs at least one commit in the project.
 - Removes the worktree afterwards, or keeps it on failure or with
   `keep_worktree = true`.
 - Gaps: untracked input files, submodules, symlinks, and path normalization

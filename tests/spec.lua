@@ -377,5 +377,88 @@ th.case("exit_127_reports_install_guidance", function()
   th.has(out.llm_output, "Install Mistral Vibe")
 end)
 
+th.case("permission_kinds_pick_the_agents_option_id", function()
+  local chosen
+  local transport = fake_transport(function(message, state)
+    if message.method == "initialize" then
+      return reply(message, { protocolVersion = 1 })
+    elseif message.method == "session/new" then
+      return reply(message, { sessionId = "s1" })
+    elseif message.method == "session/set_mode" then
+      return reply(message, {})
+    elseif message.method == "session/prompt" then
+      state.prompt_id = message.id
+      return {
+        {
+          jsonrpc = "2.0",
+          id = 7,
+          method = "session/request_permission",
+          params = {
+            sessionId = "s1",
+            toolCall = { toolCallId = "t1" },
+            options = {
+              { optionId = "allow-abc", name = "Allow", kind = "allow_once" },
+              { optionId = "deny-xyz", name = "Deny", kind = "reject_once" },
+            },
+          },
+        },
+      }
+    elseif message.id == 7 then
+      chosen = message.result.outcome.optionId
+      return reply({ id = state.prompt_id }, { stopReason = "end_turn" })
+    end
+  end)
+  local out = Client.run({ task = "do it" }, {}, {
+    agent = "vibe",
+    command = "fake-acp",
+    profile = "read",
+    allow_shell = false,
+  }, transport)
+  th.eq(out.is_error, false, out.llm_output)
+  th.eq(chosen, "deny-xyz")
+end)
+
+th.case("a_refused_set_mode_is_not_fatal", function()
+  local transport = fake_transport(function(message)
+    if message.method == "initialize" then
+      return reply(message, { protocolVersion = 1 })
+    elseif message.method == "session/new" then
+      return reply(message, { sessionId = "s1" })
+    elseif message.method == "session/set_mode" then
+      return { { jsonrpc = "2.0", id = message.id, error = { code = -32601, message = "no modes" } } }
+    elseif message.method == "session/prompt" then
+      return {
+        update("s1", { sessionUpdate = "agent_message_chunk", content = { type = "text", text = "done" } }),
+        { jsonrpc = "2.0", id = message.id, result = { stopReason = "end_turn" } },
+      }
+    end
+  end)
+  local out = Client.run({ task = "do it" }, {}, {
+    agent = "vibe",
+    command = "fake-acp",
+    profile = "read",
+    allow_shell = false,
+  }, transport)
+  th.eq(out.is_error, false, out.llm_output)
+  th.has(out.llm_output, "done")
+end)
+
+th.case("a_newer_protocol_version_is_rejected", function()
+  local transport = fake_transport(function(message)
+    if message.method == "initialize" then
+      return reply(message, { protocolVersion = 2 })
+    end
+  end)
+  local out = Client.run({ task = "do it" }, {}, {
+    agent = "vibe",
+    command = "fake-acp",
+    profile = "read",
+    allow_shell = false,
+  }, transport)
+  th.eq(out.is_error, true, out.llm_output)
+  th.has(out.llm_output, "unsupported protocol version")
+end)
+
+
 th.report()
 print("ACP_SPEC_DONE")

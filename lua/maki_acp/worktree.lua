@@ -41,6 +41,10 @@ function M.create(cwd, scope)
   if not inside or inside.exit_code ~= 0 or first_line(inside.stdout) ~= "true" then
     return nil, "not a git checkout"
   end
+  local head = run("git rev-parse -q --verify HEAD", cwd, scope)
+  if not head or head.exit_code ~= 0 then
+    return nil, "the code profile needs a project with at least one commit"
+  end
   local stash = run("git stash create", cwd, scope)
   local base = "HEAD"
   if stash and stash.exit_code == 0 and first_line(stash.stdout) ~= "" then
@@ -78,23 +82,11 @@ function M.create(cwd, scope)
 end
 
 function M.diff(worktree, scope)
-  local diff = run("git -C " .. shell_quote(worktree.dir) .. " diff", worktree.dir, scope)
-  local status = run(
-    "git -C " .. shell_quote(worktree.dir) .. " status --porcelain",
-    worktree.dir,
-    scope
-  )
-  local untracked = {}
-  if status and status.exit_code == 0 then
-    for line in status.stdout:gmatch("[^\n]+") do
-      if line:sub(1, 2) == "??" then
-        table.insert(untracked, line:sub(4))
-      end
-    end
-  end
+  local dir = shell_quote(worktree.dir)
+  run("git -C " .. dir .. " add -N .", worktree.dir, scope)
+  local diff = run("git -C " .. dir .. " diff", worktree.dir, scope)
   return {
     diff = diff and diff.stdout or "",
-    untracked = untracked,
     error = (diff and diff.exit_code ~= 0) and diff.stderr or nil,
   }
 end
@@ -111,23 +103,16 @@ function M.remove(worktree, cwd, scope)
   return true
 end
 
-function M.render(worktree, result)
+function M.render(result)
   local lines = {
     "The agent worked in an isolated git worktree.",
-    "Apply the tracked-file diff with `git apply`, then create the untracked files yourself.",
+    "Apply the diff with `git apply`.",
     "",
     "Diff:",
     "```diff",
     result.diff:gsub("\n$", ""),
     "```",
   }
-  if #result.untracked > 0 then
-    table.insert(lines, "")
-    table.insert(lines, "Untracked files created in the worktree:")
-    for _, path in ipairs(result.untracked) do
-      table.insert(lines, "- " .. path)
-    end
-  end
   if result.error then
     table.insert(lines, "")
     table.insert(lines, "git diff failed: " .. result.error)

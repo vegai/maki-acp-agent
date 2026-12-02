@@ -1,4 +1,5 @@
 local Client = require("maki_acp.client")
+local Worktree = require("maki_acp.worktree")
 local th = require("helpers")
 
 local function run(command, cwd)
@@ -39,6 +40,40 @@ th.case("the_code_profile_uses_and_removes_a_worktree", function()
   th.eq(out.is_error, false, out.llm_output)
   th.has(out.llm_output, "isolated git worktree")
 end)
+
+th.case("the_code_profile_refuses_a_repo_without_commits", function()
+  local dir = "/tmp/maki-acp-nocommit-" .. os.time() .. "-" .. math.random(100000, 999999)
+  assert(maki.fs.mkdir(dir, { parents = true }))
+  assert(run("git init -q", dir).exit_code == 0)
+  local out = Client.run(
+    { task = "say hi" },
+    {},
+    { agent = "fake", command = "python3 @FAKE_AGENT@", profile = "code", allow_shell = false },
+    nil,
+    { scope = "plugin", cwd = dir }
+  )
+  maki.fs.rm(dir, { recursive = true, force = true })
+  th.eq(out.is_error, true, out.llm_output)
+  th.has(out.llm_output, "at least one commit")
+end)
+
+th.case("the_code_diff_includes_new_files", function()
+  local dir = "/tmp/maki-acp-diff-" .. os.time() .. "-" .. math.random(100000, 999999)
+  assert(maki.fs.mkdir(dir, { parents = true }))
+  assert(maki.fs.write(dir .. "/probe.txt", "probe\n"))
+  assert(run("git init -q", dir).exit_code == 0)
+  assert(run("git add probe.txt", dir).exit_code == 0)
+  assert(run("git -c user.name=t -c user.email=t@t commit -qm init", dir).exit_code == 0)
+
+  local worktree = assert(Worktree.create(dir, "plugin"))
+  assert(maki.fs.write(worktree.dir .. "/new.txt", "hello new\n"))
+  local collected = Worktree.diff(worktree, "plugin")
+  Worktree.remove(worktree, dir, "plugin")
+  maki.fs.rm(dir, { recursive = true, force = true })
+  th.has(collected.diff, "new.txt")
+  th.has(collected.diff, "+hello new")
+end)
+
 
 th.report()
 print("ACP_JOB_SPEC_DONE")

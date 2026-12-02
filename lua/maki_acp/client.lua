@@ -118,13 +118,13 @@ function M:permission(params)
   local options = params.options or {}
   local chosen = self.opts.permission and self.opts.permission(params, self) or "reject_once"
   for _, option in ipairs(options) do
-    if option.optionId == chosen then
-      return { outcome = { outcome = "selected", optionId = chosen } }
+    if option.kind == chosen then
+      return { outcome = { outcome = "selected", optionId = option.optionId } }
     end
   end
   for _, option in ipairs(options) do
-    if option.optionId == "reject_once" then
-      return { outcome = { outcome = "selected", optionId = "reject_once" } }
+    if option.kind == "reject_once" or option.kind == "reject_always" then
+      return { outcome = { outcome = "selected", optionId = option.optionId } }
     end
   end
   return { outcome = { outcome = "cancelled" } }
@@ -213,8 +213,9 @@ function M:initialize()
   if not result then
     return nil, wait_err
   end
-  if result.protocolVersion ~= PROTOCOL_VERSION then
-    return nil, "unsupported protocol version " .. tostring(result.protocolVersion)
+  local version = result.protocolVersion
+  if type(version) ~= "number" or version > PROTOCOL_VERSION then
+    return nil, "unsupported protocol version " .. tostring(version)
   end
   self.init = result
   return result
@@ -268,11 +269,6 @@ function M:prompt(text)
   return self:wait(id, self.prompt_timeout)
 end
 
-function M:cancel()
-  if self.session_id then
-    self:notify("session/cancel", { sessionId = self.session_id })
-  end
-end
 
 function M:stop()
   self.transport:stop()
@@ -309,7 +305,8 @@ local function permission_for(profile, config)
       return "allow_once"
     end
     if tool.kind == "edit" then
-      local path = tool.rawInput and tool.rawInput.filePath
+      local raw = type(tool.rawInput) == "table" and tool.rawInput or {}
+      local path = raw.filePath or raw.path or raw.file_path
       local root = client.cwd
       return inside(path, root) and "allow_once" or "reject_once"
     end
@@ -346,18 +343,20 @@ function M.run(input, ctx, config, transport, opts)
     worktree = created
     session_cwd = worktree.dir
   end
-  local tools = profile == "read"
-    and { "read_file", "grep", "todo" }
-    or { "read_file", "grep", "todo", "write_file", "edit", "bash" }
-  local encoded, encode_err = maki.json.encode(tools)
-  if not encoded then
-    return { llm_output = "acp: cannot encode the tool list: " .. tostring(encode_err), is_error = true }
+  local env
+  if config.agent == "vibe" then
+    local tools = profile == "read"
+      and { "read_file", "grep", "todo" }
+      or { "read_file", "grep", "todo", "write_file", "edit", "bash" }
+    local encoded, encode_err = maki.json.encode(tools)
+    if not encoded then
+      return { llm_output = "acp: cannot encode the tool list: " .. tostring(encode_err), is_error = true }
+    end
+    env = { VIBE_ENABLED_TOOLS = encoded }
   end
 
   transport = transport or require("maki_acp.transport").new()
-  local started, start_err = transport:start(config.command, session_cwd, {
-    VIBE_ENABLED_TOOLS = encoded,
-  }, { scope = scope })
+  local started, start_err = transport:start(config.command, session_cwd, env, { scope = scope })
   if not started then
     local message = "acp: cannot start the agent: " .. tostring(start_err)
     if tostring(start_err):lower():find("no such file") or tostring(start_err):lower():find("not found") then
@@ -400,14 +399,9 @@ function M.run(input, ctx, config, transport, opts)
   local register_cancel = (opts or {}).cancel_hook or maki.async.on_cancel
   pcall(register_cancel, function(reason)
     cancelled = reason or "cancelled"
-    local spawned = pcall(maki.async.spawn, function()
-      client:cancel()
-      maki.async.sleep(100)
-      transport:stop()
-    end)
-    if not spawned then
-      transport:stop()
-    end
+    -- Hooks run on the cancelling task, which owns the job, and chansend is
+    -- async, so stop the job instead of a graceful session/cancel.
+    transport:stop()
   end)
   local ok, result = pcall(function()
     local init, err = client:initialize()
@@ -418,10 +412,8 @@ function M.run(input, ctx, config, transport, opts)
     if not session then
       error(session_err, 0)
     end
-    local _, mode_err = client:set_mode("ask")
-    if mode_err then
-      error(mode_err, 0)
-    end
+    -- Modes are agent-declared and optional, so a refusal is not fatal.
+    client:set_mode("ask")
     local response, prompt_err = client:prompt(input.task)
     if not response then
       error(prompt_err, 0)
@@ -467,7 +459,7 @@ function M.run(input, ctx, config, transport, opts)
   end
   if worktree then
     local collected = Worktree.diff(worktree, scope)
-    local rendered = Worktree.render(worktree, collected)
+    local rendered = Worktree.render(collected)
     if config.keep_worktree then
       rendered = "Worktree kept at " .. worktree.dir .. "\n\n" .. rendered
     else
