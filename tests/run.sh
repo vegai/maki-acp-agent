@@ -21,7 +21,9 @@ if ! XDG_CONFIG_HOME="$tmp" XDG_DATA_HOME="$tmp/data" XDG_STATE_HOME="$tmp/state
   exit 1
 fi
 
-if [ "${MAKI_ACP_JOB_TESTS:-0}" = "1" ]; then
+if [ "${MAKI_ACP_JOB_TESTS:-0}" = "1" ] && ! "$root/tests/has_chansend.sh" "$maki_bin"; then
+  echo "job spec skipped: this maki has no job stdin API (maki.fn.chansend)" >&2
+elif [ "${MAKI_ACP_JOB_TESTS:-0}" = "1" ]; then
   sed "s|@FAKE_AGENT@|$root/tests/fake_acp_agent.py|" "$root/tests/job_spec.lua" >"$tmp/maki/lua/job_spec.lua"
   printf 'require("spec")\nrequire("job_spec")\n' >"$tmp/maki/init.lua"
   if ! XDG_CONFIG_HOME="$tmp" XDG_DATA_HOME="$tmp/data" XDG_STATE_HOME="$tmp/state" XDG_CACHE_HOME="$tmp/cache" \

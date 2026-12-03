@@ -1,0 +1,27 @@
+name: Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      # Pinned so a main change does not break the plugin without a commit here.
+      MAKI_REV: c86e5446
+      MAKI_BIN: /home/runner/.cargo/bin/maki
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: extractions/setup-just@v2
+      - name: Install maki
+        run: cargo install --locked --git https://github.com/tontinton/maki --rev "$MAKI_REV" maki
+      - run: just test-unit
+      # Skipped until the job stdin API lands upstream; tests/has_chansend.sh decides.
+      - run: just test-job

@@ -1,8 +1,7 @@
 # maki / Vibe ACP implementation report
 
-Date: 2026-11-30. Source plan: `~/git/maki-vibe-acp-plan.md`. Tasks:
-`~/git/maki-vibe-acp-tasks.md` (plan review: 5 rounds, accepted with only
-nits).
+Date: 2026-11-30, updated 2026-12-03. Build log for this repo; the plan and
+task list stay unpublished.
 
 ## Status
 
@@ -27,12 +26,12 @@ nits).
 
 ## Repositories and commits
 
-maki (`~/git/maki`), branch `feat/lua-job-stdin`, based on `main` 86dcaac7:
+maki (the maki checkout), branch `feat/lua-job-stdin`, based on `main` 86dcaac7:
 
 - `b8f8b99a` feat(lua): add job stdin pipes and chansend/chanclose
 - `eea3332c` fix(lua): wake parked stdin writes and cover close edges
 
-plugin (`~/git/maki-acp-agent`), branch `main`, local git repo:
+plugin (this repo), branch `main`, local git repo:
 
 - `d80aab0` chore: scaffold maki-acp-agent
 - `a3ca5fd` fix: align scaffold with task acceptance
@@ -124,11 +123,11 @@ Spike facts that changed the plan:
 maki job API PR:
 
 ```sh
-cd ~/git/maki
+cd <maki checkout>
 git push -u origin feat/lua-job-stdin
 gh pr create --repo tontinton/maki --base main --head vegai:feat/lua-job-stdin \
   --title 'feat(lua): add job stdin pipes and chansend/chanclose 🤖🤖🤖' \
-  --body-file ~/git/maki-acp-agent/docs/upstream-issue.md
+  --body-file this repo/docs/upstream-issue.md
 ```
 
 Upstream issue (optional if the PR carries the proposal):
@@ -136,13 +135,13 @@ Upstream issue (optional if the PR carries the proposal):
 ```sh
 gh issue create --repo tontinton/maki \
   --title 'Lua job API: stdin pipes for ACP clients' \
-  --body-file ~/git/maki-acp-agent/docs/upstream-issue.md
+  --body-file this repo/docs/upstream-issue.md
 ```
 
 Plugin repo:
 
 ```sh
-cd ~/git/maki-acp-agent
+cd <this repo>
 gh repo create vegai/maki-acp-agent --public --source . --remote origin --push
 ```
 
@@ -154,8 +153,8 @@ and the draft issue link if the repository name changes, and set
 After 2026-12-01, with a measured `/billing/budget` before/after:
 
 ```sh
-cd ~/git/maki
-git apply ~/git/maki-acp-agent/docs/maki-mistral-docs.patch
+cd <maki checkout>
+git apply this repo/docs/maki-mistral-docs.patch
 cargo run -p maki-docgen
 # review, branch, push, open the docs PR
 ```

@@ -49,6 +49,9 @@ maki.setup({
 
 `command` is a shell string, so a wrapper script can add arguments.
 
+An agent that answers `auth_required` gets the login methods it advertises in
+the error, so a missing sign-in reads as one instead of a protocol failure.
+
 ## Use
 
 The tool is `acp`:
@@ -77,9 +80,9 @@ trailing `*`. Do not use it unless shell and edits are intended.
 - Enables only `read_file`, `grep` and `todo` through `VIBE_ENABLED_TOOLS`
   when `agent = "vibe"`. Vibe denies writes and shell commands that are not in
   the allowlist.
-- Forces approval mode `ask` and rejects every permission request. With
-  another agent the allowlist does not exist, so read-only rests on that
-  agent asking before it writes.
+- Forces approval mode `ask` and rejects every permission request. With an
+  agent other than `agent = "vibe"` the allowlist does not exist, so the run
+  happens in an isolated worktree too, and anything it writes is discarded.
 - Works in the live checkout.
 - Best effort: Vibe's reads ignore maki's denied paths, so a secret readable
   by Vibe stays readable.
@@ -94,7 +97,8 @@ trailing `*`. Do not use it unless shell and edits are intended.
   through maki's `bash`; the plugin does not apply it.
 - Needs at least one commit in the project.
 - Removes the worktree afterwards, or keeps it on failure or with
-  `keep_worktree = true`.
+  `keep_worktree = true`. A cancelled run stops the agent and removes it the
+  same way.
 - Gaps: untracked input files, submodules, symlinks, and path normalization
   are not fully covered. Treat the worktree as best-effort isolation.
 

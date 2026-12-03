@@ -75,5 +75,23 @@ th.case("the_code_diff_includes_new_files", function()
 end)
 
 
+th.case("a_read_run_against_another_agent_is_isolated", function()
+  local dir = "/tmp/maki-acp-read-" .. os.time() .. "-" .. math.random(100000, 999999)
+  assert(maki.fs.mkdir(dir, { parents = true }))
+  assert(run("git init -q", dir).exit_code == 0)
+  assert(run("git -c user.name=t -c user.email=t@t commit -q --allow-empty -m init", dir).exit_code == 0)
+  local out = Client.run(
+    { task = "say hi" },
+    {},
+    { agent = "other", command = "python3 @FAKE_AGENT@", profile = "read", allow_shell = false },
+    nil,
+    { scope = "plugin", cwd = dir }
+  )
+  maki.fs.rm(dir, { recursive = true, force = true })
+  th.eq(out.is_error, false, out.llm_output)
+  th.has(out.llm_output, "isolated worktree")
+end)
+
+
 th.report()
 print("ACP_JOB_SPEC_DONE")

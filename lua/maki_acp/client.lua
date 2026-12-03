@@ -192,9 +192,25 @@ function M:wait(id, timeout_ms)
     return nil, "no response"
   end
   if response.error then
-    return nil, response.error.message or JsonRpc.encode(response.error) or "request failed"
+    local message = response.error.message or JsonRpc.encode(response.error) or "request failed"
+    if response.error.code == -32000 then
+      message = message .. self:auth_hint()
+    end
+    return nil, message
   end
   return response.result or {}
+end
+
+function M:auth_hint()
+  local names = {}
+  for _, method in ipairs((self.init and self.init.authMethods) or {}) do
+    table.insert(names, method.name or method.id or "login")
+  end
+  local hint = "\nthe agent needs a login before this call"
+  if #names > 0 then
+    hint = hint .. " (" .. table.concat(names, ", ") .. ")"
+  end
+  return hint .. ". Sign in with the agent's own CLI, then retry."
 end
 
 function M:initialize()
@@ -333,9 +349,10 @@ function M.run(input, ctx, config, transport, opts)
   if not cwd then
     return { llm_output = "acp: cannot determine the working directory", is_error = true }
   end
+  local isolated = profile == "code" or config.agent ~= "vibe"
   local worktree = nil
   local session_cwd = cwd
-  if profile == "code" then
+  if isolated then
     local created, create_err = Worktree.create(cwd, scope)
     if not created then
       return { llm_output = "acp: " .. tostring(create_err), is_error = true }
@@ -402,6 +419,10 @@ function M.run(input, ctx, config, transport, opts)
     -- Hooks run on the cancelling task, which owns the job, and chansend is
     -- async, so stop the job instead of a graceful session/cancel.
     transport:stop()
+    if worktree and not config.keep_worktree then
+      Worktree.remove(worktree, cwd, scope)
+      worktree = nil
+    end
   end)
   local ok, result = pcall(function()
     local init, err = client:initialize()
@@ -458,17 +479,23 @@ function M.run(input, ctx, config, transport, opts)
     return { llm_output = message, is_error = true }
   end
   if worktree then
-    local collected = Worktree.diff(worktree, scope)
-    local rendered = Worktree.render(collected)
+    local note
+    if profile == "code" then
+      note = Worktree.render(Worktree.diff(worktree, scope))
+    else
+      note = "Ran in an isolated worktree to keep the read profile read-only."
+    end
     if config.keep_worktree then
-      rendered = "Worktree kept at " .. worktree.dir .. "\n\n" .. rendered
+      note = "Worktree kept at " .. worktree.dir .. "\n\n" .. note
     else
       local removed, remove_err = Worktree.remove(worktree, cwd, scope)
       if not removed then
-        rendered = "Worktree kept at " .. worktree.dir .. " (remove failed: " .. tostring(remove_err) .. ")\n\n" .. rendered
+        note = "Worktree kept at " .. worktree.dir .. " (remove failed: " .. tostring(remove_err) .. ")\n\n" .. note
+      elseif profile ~= "code" then
+        note = note .. " Anything it wrote was discarded."
       end
     end
-    result.llm_output = (result.llm_output or "") .. "\n\n" .. rendered
+    result.llm_output = (result.llm_output or "") .. "\n\n" .. note
   end
   return result
 end

@@ -1,6 +1,6 @@
 # Lua job API: stdin pipes for ACP clients
 
-<!-- Draft for tontinton/maki. Not posted. -->
+Posted as https://github.com/tontinton/maki/issues/1912.
 
 ## Proposal
 

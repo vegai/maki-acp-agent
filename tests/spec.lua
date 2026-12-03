@@ -460,5 +460,49 @@ th.case("a_newer_protocol_version_is_rejected", function()
 end)
 
 
+th.case("an_auth_required_error_names_the_login", function()
+  local transport = fake_transport(function(message)
+    if message.method == "initialize" then
+      return reply(message, { protocolVersion = 1, authMethods = { { id = "login", name = "Vibe login" } } })
+    elseif message.method == "session/new" then
+      return { { jsonrpc = "2.0", id = message.id, error = { code = -32000, message = "authentication required" } } }
+    end
+  end)
+  local out = Client.run({ task = "do it" }, {}, {
+    agent = "vibe",
+    command = "fake-acp",
+    profile = "read",
+    allow_shell = false,
+  }, transport)
+  th.eq(out.is_error, true, out.llm_output)
+  th.has(out.llm_output, "needs a login")
+  th.has(out.llm_output, "Vibe login")
+end)
+
+th.case("a_cancel_hook_stops_the_transport", function()
+  local hook
+  local transport = fake_transport(function(message)
+    if message.method == "initialize" then
+      return reply(message, { protocolVersion = 1 })
+    elseif message.method == "session/new" then
+      return reply(message, { sessionId = "s1" })
+    elseif message.method == "session/set_mode" then
+      return reply(message, {})
+    elseif message.method == "session/prompt" then
+      hook("cancelled")
+    end
+  end)
+  local out = Client.run({ task = "do it" }, {}, {
+    agent = "vibe",
+    command = "fake-acp",
+    profile = "read",
+    allow_shell = false,
+  }, transport, { cancel_hook = function(callback) hook = callback end })
+  th.eq(out.is_error, true, out.llm_output)
+  th.has(out.llm_output, "cancelled")
+  th.eq(transport.stopped, true)
+end)
+
+
 th.report()
 print("ACP_SPEC_DONE")
