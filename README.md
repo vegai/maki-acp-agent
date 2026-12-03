@@ -26,8 +26,9 @@ maki.pack.add({
 
 ## Configure
 
-On install, approve `run` and `fs_write`: the agent needs a job with a stdin
-pipe, and the code profile needs the state directory and worktree paths. The
+On install, approve `run`, `fs_read` and `fs_write`: the agent needs a job
+with a stdin pipe, the working directory and the state directory, and the code
+profile needs the worktree paths. The
 approval is interactive, so a headless `maki -p` run that installs here cannot
 grant it; the test harness loads the plugin from a local directory instead
 (`tests/run.sh`). One agent per install for v1:
